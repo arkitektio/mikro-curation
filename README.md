@@ -7,8 +7,8 @@ whole or a **kind** of its own is a modelling choice; these actions make it reve
   feature's sub-features move to the part kind (`ais.start` → `start`), every entity gets a part,
   and the links naming the feature move onto it, keeping their ids and provenance.
 - **Fold a part kind into a feature**: `fold_kind(kind, into_feature)`. The inverse, into the kind
-  its entities are parts of; the part entities are then deleted (permanently: mikro entities have
-  no trash yet). The kind itself stays.
+  its entities are parts of; the part entities are then trashed (restorable until purged). The
+  kind itself stays.
 
 Both take `dry_run` (default on) and return the plan: what would be made, moved and declared, and
 what blocks it. A blocked plan changes nothing.

@@ -46,7 +46,7 @@ def promote_feature(
     description=(
         "Turn a kind whose entities are all parts of one kind (AIS of Neuron) back into a feature "
         "of that kind: its features become sub-features, its links move onto the wholes, and its "
-        "entities are deleted (permanently). Dry run by default: returns the plan."
+        "entities are trashed (restorable until purged). Dry run by default: returns the plan."
     ),
     collections=["curation"],
 )

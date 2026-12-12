@@ -505,7 +505,7 @@ def plan_fold(mikro: MikroApi, kind: KindShape, feature: str) -> tuple[Plan, dic
         plan.steps.append(f"Move {n} link(s) from the {kind.key} entities onto their {whole.key}")
     if klass:
         plan.steps.append(f"Move {len(klass)} class link(s) from {kind.key} to {whole.key}")
-    plan.steps.append(f"Delete the {len(parts)} {kind.key} entities: PERMANENT, mikro entities have no trash yet")
+    plan.steps.append(f"Trash the {len(parts)} {kind.key} entities (restorable from mikro's trash until purged)")
     plan.notes.append(f"The kind {kind.key} stays; delete it yourself once nothing uses it")
     for m in kind.measures:
         plan.notes.append(
