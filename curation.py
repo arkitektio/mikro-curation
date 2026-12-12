@@ -18,7 +18,9 @@ from mikro.api.schema import (
     EntityFilter,
     EntityKindFilter,
     FeatureCardinality,
+    FeatureConditionInput,
     FeatureLinkableInput,
+    FeatureWhenInput,
     InstanceMentionFilter,
     KindCategory,
     KindFeature,
@@ -28,6 +30,7 @@ from mikro.api.schema import (
     MikroApi,
     OffsetPaginationInput,
     PartOfInput,
+    RuleMode,
     StrFilterLookup,
 )
 from rath.scalars import ID
@@ -78,7 +81,35 @@ def declaration(f: KindFeature, key: str | None = None, cardinality: str | None 
             for linkable in f.linkables
         ],
         "symbol": f.symbol.source if f.symbol else None,
+        "when": when_of(f),
     }
+
+
+def when_of(f: KindFeature) -> dict[str, Any] | None:
+    """A feature's own `when` as plain data: ids, comparable across kinds."""
+    if f.when is None:
+        return None
+    return {
+        "mode": str(f.when.mode.value),
+        "conditions": [
+            {
+                "protocol": c.protocol.id if c.protocol else None,
+                "kinds": sorted(str(k.id) for k in c.applied_kinds),
+            }
+            for c in f.when.conditions
+        ],
+    }
+
+
+def effective_when(kind: KindShape, key: str) -> dict[str, Any] | None:
+    """The `when` that holds for ``key`` on the server: its own, else its nearest parent's (`ais.start` follows `ais`)."""
+    by_key = {f.key: f for f in kind.features}
+    while key:
+        found = by_key.get(key)
+        if found is not None and found.when is not None:
+            return when_of(found)
+        key = key.rpartition(".")[0]
+    return None
 
 
 def as_input(d: dict[str, Any]) -> KindFeatureInput:
@@ -95,6 +126,17 @@ def as_input(d: dict[str, Any]) -> KindFeatureInput:
             for linkable in d["linkables"]
         ),
         symbol=d["symbol"],
+        when=(
+            FeatureWhenInput(
+                mode=RuleMode(d["when"]["mode"]),
+                conditions=tuple(
+                    FeatureConditionInput(protocol=c["protocol"], applied_kinds=tuple(c["kinds"]))
+                    for c in d["when"]["conditions"]
+                ),
+            )
+            if d.get("when")
+            else None
+        ),
     )
 
 
@@ -117,7 +159,7 @@ def merge(
 
 def declared(kind: KindShape) -> list[dict[str, Any]]:
     """What a kind declares, as it would be sent back: `general` only when it narrows something."""
-    return [declaration(f) for f in kind.features if f.key != GENERAL or f.linkables or f.symbol]
+    return [declaration(f) for f in kind.features if f.key != GENERAL or f.linkables or f.symbol or f.when]
 
 
 @dataclass
@@ -225,8 +267,9 @@ def plan_promote(mikro: MikroApi, kind: KindShape, feature: str, into_key: str) 
                 )
 
     # Declarations on the part kind: sub-features stripped; the feature's own linkables narrow `general`.
-    wanted = [declaration(f, key=strip(f.key, feature)) for f in ours]
-    if not wanted[0]["linkables"] and not wanted[0]["symbol"]:
+    # A `when` a part followed from its parent is written onto it: on the new kind nothing is above it.
+    wanted = [{**declaration(f, key=strip(f.key, feature)), "when": effective_when(kind, f.key)} for f in ours]
+    if not wanted[0]["linkables"] and not wanted[0]["symbol"] and not wanted[0]["when"]:
         wanted = wanted[1:]
     held = declared(target) if target is not None else []
     p_features, conflicts = merge(held, wanted, into_key)
@@ -266,6 +309,7 @@ def plan_promote(mikro: MikroApi, kind: KindShape, feature: str, into_key: str) 
         for m in ms:
             if m.feature == feature and m.verb.value == "MARKS":
                 part_moves.append(PartMove(whole, empty.pop() if empty else None, [(m.id, GENERAL)]))
+    plan.blockers += ruling_refusals(mikro, [p.whole for p in part_moves if p.part_id is None], target, into_key)
     work["part_moves"] = part_moves
     work["class_moves"] = [(m.id, strip(m.feature, feature)) for m in klass]
     work["k_features"] = [d for d in declared(kind) if not under(d["key"], feature)]
@@ -290,6 +334,57 @@ def plan_promote(mikro: MikroApi, kind: KindShape, feature: str, into_key: str) 
         plan.steps.append(f"Move {len(klass)} class link(s) from {kind.key} to {into_key}")
     plan.steps.append(f"Take `{'`, `'.join(keys)}` off {kind.key}")
     return plan, work
+
+
+def ruling_refusals(
+    mikro: MikroApi, wholes: Sequence[CuratedEntity], target: KindShape | None, into_key: str
+) -> list[str]:
+    """Where a ruling `contains` above a whole (the whole's own kind included) would refuse a new part of ``into_key``."""
+    if not wholes:
+        return []
+    shapes: dict[ID, KindShape] = {}
+
+    def shape(kind_id: ID) -> KindShape:
+        if kind_id not in shapes:
+            shapes[kind_id] = mikro.kind_shape(kind_id)
+        return shapes[kind_id]
+
+    def holds(kind_id: ID) -> set[ID]:
+        seen: set[ID] = set()
+        frontier = [kind_id]
+        while frontier:
+            frontier = [c.id for k in frontier for c in shape(k).contains if c.id not in seen]
+            seen.update(frontier)
+        return seen
+
+    # Every entity on the chains above the wholes: id → (name, kind id, kind key, parent id).
+    chain: dict[ID, tuple[str, ID, str, ID | None]] = {}
+    for w in wholes:
+        chain[w.id] = (w.name, w.kind.id, w.kind.key, w.part_of.id if w.part_of else None)
+    missing = {parent for *_, parent in chain.values() if parent and parent not in chain}
+    while missing:
+        for e in mikro.curated_entities(
+            filters=EntityFilter(ids=tuple(missing)), pagination=OffsetPaginationInput(limit=len(missing))
+        ):
+            chain[e.id] = (e.name, e.kind.id, e.kind.key, e.part_of.id if e.part_of else None)
+        missing = {parent for *_, parent in chain.values() if parent and parent not in chain} - missing
+    refusals: dict[ID, str] = {}
+    for w in wholes:
+        at: ID | None = w.id
+        while at is not None and at in chain:
+            name, kind_id, kind_key, parent = chain[at]
+            ruling = shape(kind_id)
+            if (
+                at not in refusals
+                and ruling.contains_mode == RuleMode.RULE
+                and (target is None or target.id not in holds(kind_id))
+            ):
+                refusals[at] = (
+                    f"'{name}' ({kind_key}) rules what its things hold, and {into_key} is not among it: "
+                    f"a new {into_key} part below it would be refused (add {into_key} to {kind_key}'s contains first)"
+                )
+            at = parent
+    return list(refusals.values())
 
 
 def apply_promote(mikro: MikroApi, work: dict[str, Any], into_key: str, report: Callable[[str], None]) -> None:
@@ -372,6 +467,7 @@ def plan_fold(mikro: MikroApi, kind: KindShape, feature: str) -> tuple[Plan, dic
         "cardinality": "MANY" if many else "ONE",
         "linkables": declaration(general)["linkables"] if general else [],
         "symbol": kind.symbol.source if kind.symbol else None,
+        "when": when_of(general) if general else None,
     }
     wanted = [root] + [declaration(f, key=prefix(f.key, feature)) for f in kind.features if f.key != GENERAL]
     k_features, conflicts = merge(declared(whole), wanted, whole.key)
