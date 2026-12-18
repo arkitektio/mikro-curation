@@ -5,9 +5,9 @@ description = "Curator tools that reshape mikro kinds: promote a feature to a pa
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "arkitekt[all]>=19.4.0",
+    "arkitekt[all]>=19.9.0",
     # move_instance_mention / move_class_mention and the curation fragments
-    "mikro>=15.25.0",
+    "mikro>=16.2.0",
 ]
 
 [dependency-groups]
