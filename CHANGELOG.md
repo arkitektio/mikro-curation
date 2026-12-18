@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.1.2 (2026-12-18)
+
+### Bug Fixes
+
+- Runs on arkitekt 19.9, rekuest 19.7 and mikro 16.2
+  ([`435f740`](https://github.com/arkitektio/mikro-curation/commit/435f74067813791855fc39eb7b51775d5c3675f9))
+
+
 ## v0.1.1 (2026-12-12)
 
 ### Bug Fixes

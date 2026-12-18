@@ -10,7 +10,7 @@ from mikro.api.schema import EntityKind
 import curation
 
 # The version of the app. A release is the commit tagged with it (v1.2.3).
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 app = App(
     "mikro-curation",
